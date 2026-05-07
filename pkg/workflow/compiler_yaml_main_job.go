@@ -234,8 +234,17 @@ func (c *Compiler) generateMainJobSteps(yaml *strings.Builder, data *WorkflowDat
 		}
 	}
 
-	// Add step to checkout PR branch if the event is pull_request
-	c.generatePRReadyForReviewCheckout(yaml, data)
+	// Add step to checkout PR branch if the event is pull_request.
+	// The PR-checkout helper runs `git fetch` / `gh pr checkout` against the workspace
+	// and therefore requires a .git directory, which is only present when the repo was
+	// checked out. Skip it when checkout is disabled and no custom steps perform a
+	// checkout — otherwise the helper aborts with "fatal: not a git repository" and
+	// the entire agent job fails before the agent ever runs.
+	if needsGitConfig {
+		c.generatePRReadyForReviewCheckout(yaml, data)
+	} else {
+		compilerYamlLog.Print("Skipping PR-checkout helper: checkout disabled and custom steps do not check out (helper requires .git in workspace)")
+	}
 
 	// Add Node.js setup if the engine requires it and it's not already set up in custom steps
 	engine, err := c.getAgenticEngine(data.AI)

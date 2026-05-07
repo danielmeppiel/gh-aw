@@ -74,6 +74,46 @@ Test workflow with push trigger.
 			expectPRCheckout: true, // Step is added, but condition prevents execution
 		},
 		{
+			name: "pull_request with checkout: false should NOT add PR-checkout helper",
+			workflowContent: `---
+on:
+  pull_request:
+    types: [opened]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+engine: claude
+checkout: false
+strict: false
+---
+
+# Test Workflow
+PR-checkout helper requires .git in workspace; must be skipped when checkout disabled.
+`,
+			expectPRCheckout: false,
+		},
+		{
+			name: "pull_request_target with checkout: false should NOT add PR-checkout helper",
+			workflowContent: `---
+on:
+  pull_request_target:
+    types: [opened]
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+engine: claude
+checkout: false
+strict: false
+---
+
+# Test Workflow
+PR-checkout helper requires .git in workspace; must be skipped when checkout disabled.
+`,
+			expectPRCheckout: false,
+		},
+		{
 			name: "no contents permission should NOT add checkout",
 			workflowContent: `---
 on:
