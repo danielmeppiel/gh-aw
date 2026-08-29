@@ -102,6 +102,8 @@ function extractPromptFromArgs(args) {
  *   connectionToken?: string,
  *   providers?: import("@github/copilot-sdk").NamedProviderConfig[],
  *   models?: import("@github/copilot-sdk").ProviderModelConfig[],
+ *   mcpServers?: Record<string, import("@github/copilot-sdk").MCPServerConfig>,
+ *   initializeTools?: boolean,
  *   maxToolDenials?: number | string,
  *   permissionConfig?: {
  *     allowAllTools?: boolean,
@@ -131,6 +133,8 @@ async function runWithCopilotSDK({
   connectionToken,
   providers,
   models: providerModels,
+  mcpServers,
+  initializeTools = false,
   maxToolDenials,
   permissionConfig,
   toolConfig,
@@ -282,12 +286,17 @@ async function runWithCopilotSDK({
       model: model || resolveModelWithFallback(process.env, "COPILOT_MODEL") || undefined,
       providers,
       models: providerModels,
+      mcpServers,
       onPermissionRequest,
       ...buildCopilotSDKSessionToolConfig(toolConfig, sdk, webFetchOptions),
     };
     log(`creating session with model="${sessionConfig.model || "(none)"}" providers=${providers?.length ?? 0} models=${providerModels?.length ?? 0}`);
     session = await client.createSession(sessionConfig);
     log(`session created: sessionId=${session.sessionId}`);
+    if (initializeTools) {
+      await session.rpc.tools.initializeAndValidate();
+      log("session tools initialized and validated");
+    }
 
     // Prepare JSONL output file for this session.
     const sessionDir = path.join(sessionStateBase, session.sessionId);

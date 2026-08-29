@@ -11,6 +11,7 @@ import { spawn } from "child_process";
 const require = createRequire(import.meta.url);
 const sdk = require("@github/copilot-sdk");
 const { runWithCopilotSDK } = require("./copilot_sdk_session.cjs");
+const compilerContract = JSON.parse(fs.readFileSync(path.join(process.cwd(), "testdata", "copilot_sdk_web_fetch_contract.json"), "utf8"));
 
 const SDK_VERSION = "1.0.11";
 const COPILOT_VERSION = "1.0.80";
@@ -82,6 +83,11 @@ describe("pinned Copilot SDK model-visible catalog", () => {
     expect(sdkPackage.version).toBe(SDK_VERSION);
     expect(cliPackage.version).toBe(COPILOT_VERSION);
 
+    const sessionStateBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "gh-aw-real-sdk-catalog-"));
+    tempPaths.push(sessionStateBaseDir);
+    const testHome = path.join(sessionStateBaseDir, "home");
+    fs.mkdirSync(testHome, { recursive: true });
+
     let contentRequests = 0;
     const contentServer = http.createServer((_request, response) => {
       contentRequests++;
@@ -100,7 +106,31 @@ describe("pinned Copilot SDK model-visible catalog", () => {
       request.on("end", () => {
         const parsed = JSON.parse(body);
         modelRequests.push(parsed);
-        const firstTurn = modelRequests.length === 1;
+        const choice =
+          modelRequests.length === 1
+            ? {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: "call-web-fetch",
+                      type: "function",
+                      function: {
+                        name: "web_fetch",
+                        arguments: JSON.stringify({ url: `http://127.0.0.1:${contentPort}/allowed` }),
+                      },
+                    },
+                  ],
+                },
+                finish_reason: "tool_calls",
+              }
+            : {
+                index: 0,
+                message: { role: "assistant", content: "done" },
+                finish_reason: "stop",
+              };
         response.writeHead(200, { "content-type": "application/json" });
         response.end(
           JSON.stringify({
@@ -108,32 +138,7 @@ describe("pinned Copilot SDK model-visible catalog", () => {
             object: "chat.completion",
             created: Math.floor(Date.now() / 1000),
             model: "gpt-4o-mini",
-            choices: [
-              firstTurn
-                ? {
-                    index: 0,
-                    message: {
-                      role: "assistant",
-                      content: null,
-                      tool_calls: [
-                        {
-                          id: "call-web-fetch",
-                          type: "function",
-                          function: {
-                            name: "web_fetch",
-                            arguments: JSON.stringify({ url: `http://127.0.0.1:${contentPort}/allowed` }),
-                          },
-                        },
-                      ],
-                    },
-                    finish_reason: "tool_calls",
-                  }
-                : {
-                    index: 0,
-                    message: { role: "assistant", content: "done" },
-                    finish_reason: "stop",
-                  },
-            ],
+            choices: [choice],
             usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
           })
         );
@@ -144,8 +149,13 @@ describe("pinned Copilot SDK model-visible catalog", () => {
     const sidecarPort = await reservePort();
     const connectionToken = crypto.randomBytes(32).toString("hex");
     const copilotBinary = path.join(cliPackageDir, process.platform === "win32" ? "copilot.exe" : "copilot");
-    const child = spawn(copilotBinary, ["--headless", "--no-auto-update", "--port", String(sidecarPort), "--disable-builtin-mcps", "--no-ask-user", "--allow-tool", "web_fetch"], {
-      env: { ...process.env, COPILOT_CONNECTION_TOKEN: connectionToken },
+    const child = spawn(copilotBinary, ["--headless", "--no-auto-update", "--port", String(sidecarPort), ...compilerContract.serverArgs], {
+      env: {
+        ...process.env,
+        HOME: testHome,
+        XDG_CONFIG_HOME: testHome,
+        COPILOT_CONNECTION_TOKEN: connectionToken,
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let sidecarStderr = "";
@@ -153,23 +163,9 @@ describe("pinned Copilot SDK model-visible catalog", () => {
       sidecarStderr = (sidecarStderr + chunk.toString()).slice(-8_192);
     });
 
-    const sessionStateBaseDir = fs.mkdtempSync(path.join(os.tmpdir(), "gh-aw-real-sdk-catalog-"));
-    tempPaths.push(sessionStateBaseDir);
     try {
       await waitForPort(sidecarPort, child, () => sidecarStderr);
-      const toolConfig = {
-        version: 1,
-        capabilities: {
-          bash: false,
-          edit: false,
-          webFetch: true,
-          webSearch: false,
-          mcp: false,
-          cliProxy: false,
-        },
-        permissions: { allowedTools: ["read", "web_fetch"] },
-        explicitlyDisabledTools: ["bash", "cli-proxy", "edit"],
-      };
+      const toolConfig = structuredClone(compilerContract.toolConfig);
       const result = await runWithCopilotSDK({
         sdkUri: `http://127.0.0.1:${sidecarPort}`,
         prompt: "Fetch the supplied harmless URL.",
@@ -189,7 +185,9 @@ describe("pinned Copilot SDK model-visible catalog", () => {
       expect(modelRequests.length).toBeGreaterThanOrEqual(2);
       const toolNames = modelRequests[0].tools.map(tool => tool.function?.name ?? tool.name);
       expect(toolNames).toContain("web_fetch");
-      expect(toolNames).not.toEqual(expect.arrayContaining(["bash", "read_bash", "stop_bash", "list_bash", "apply_patch"]));
+      for (const forbiddenTool of ["bash", "read_bash", "stop_bash", "list_bash", "apply_patch"]) {
+        expect(toolNames).not.toContain(forbiddenTool);
+      }
       expect(modelRequests[1].messages.some(message => message.role === "tool" && message.tool_call_id === "call-web-fetch")).toBe(true);
     } finally {
       child.kill("SIGTERM");

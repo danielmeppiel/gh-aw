@@ -3,6 +3,8 @@
 package workflow
 
 import (
+	"encoding/json"
+	"os"
 	"reflect"
 	"testing"
 )
@@ -139,5 +141,150 @@ func TestBuildCopilotSDKToolConfigJSONOnlyForSDKMode(t *testing.T) {
 	}
 	if actual := buildCopilotSDKToolConfigJSON(workflowData, []string{"--allow-tool", "write"}); actual != "" {
 		t.Fatalf("buildCopilotSDKToolConfigJSON() = %q, want empty string outside SDK mode", actual)
+	}
+}
+
+func TestValidateCopilotSDKEngineArgs(t *testing.T) {
+	tests := []struct {
+		name      string
+		config    *EngineConfig
+		wantError bool
+	}{
+		{name: "SDK permission flag", config: &EngineConfig{CopilotSDK: true, Args: []string{"--allow-tool", "write"}}, wantError: true},
+		{name: "SDK equals permission flag", config: &EngineConfig{CopilotSDK: true, Args: []string{"--excluded-tools=bash"}}, wantError: true},
+		{name: "SDK unrelated flag", config: &EngineConfig{CopilotSDK: true, Args: []string{"--no-custom-instructions"}}},
+		{name: "CLI permission flag remains compatible", config: &EngineConfig{CopilotSDK: false, Args: []string{"--allow-tool", "write"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCopilotSDKEngineArgs(&WorkflowData{EngineConfig: tt.config})
+			if tt.wantError && err == nil {
+				t.Fatal("validateCopilotSDKEngineArgs() error = nil, want error")
+			}
+			if !tt.wantError && err != nil {
+				t.Fatalf("validateCopilotSDKEngineArgs() error = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestValidateCopilotSDKResolvedTools(t *testing.T) {
+	tests := []struct {
+		name      string
+		workflow  *WorkflowData
+		wantError bool
+	}{
+		{
+			name: "SDK cli-proxy without effective bash",
+			workflow: &WorkflowData{
+				EngineConfig: &EngineConfig{CopilotSDK: true},
+				Tools:        map[string]any{"cli-proxy": true},
+				ParsedTools:  &Tools{CLIProxy: true},
+			},
+			wantError: true,
+		},
+		{
+			name: "SDK cli-proxy with bash",
+			workflow: &WorkflowData{
+				EngineConfig: &EngineConfig{CopilotSDK: true},
+				Tools:        map[string]any{"bash": []any{"echo"}, "cli-proxy": true},
+				ParsedTools:  &Tools{CLIProxy: true},
+			},
+		},
+		{
+			name: "CLI compatibility",
+			workflow: &WorkflowData{
+				EngineConfig: &EngineConfig{CopilotSDK: false},
+				Tools:        map[string]any{"cli-proxy": true},
+				ParsedTools:  &Tools{CLIProxy: true},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCopilotSDKResolvedTools(tt.workflow)
+			if tt.wantError && err == nil {
+				t.Fatal("validateCopilotSDKResolvedTools() error = nil, want error")
+			}
+			if !tt.wantError && err != nil {
+				t.Fatalf("validateCopilotSDKResolvedTools() error = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func TestCopilotSDKExplicitEditDisableOverridesDriveMemory(t *testing.T) {
+	workflowData := &WorkflowData{
+		EngineConfig:            &EngineConfig{CopilotSDK: true},
+		Tools:                   map[string]any{"edit": false},
+		ParsedTools:             NewTools(map[string]any{"edit": false}),
+		ExplicitlyDisabledTools: map[string]struct{}{"edit": {}},
+		DriveMemoryConfig:       &DriveMemoryConfig{Drives: []DriveMemoryEntry{{ID: "notes"}}},
+	}
+	toolArgs := NewCopilotEngine().computeCopilotToolArguments(workflowData.Tools, nil, nil, workflowData)
+	if len(toolArgs) != 0 {
+		t.Fatalf("computeCopilotToolArguments() = %#v, want no write permission", toolArgs)
+	}
+	config := buildCopilotSDKToolConfig(workflowData, toolArgs)
+	if config.Capabilities.Edit {
+		t.Fatal("Capabilities.Edit = true, want false for explicitly disabled edit")
+	}
+}
+
+func TestCopilotSDKWebFetchContractFixtureMatchesCompiler(t *testing.T) {
+	const workflowMarkdown = `---
+on: workflow_dispatch
+permissions:
+  contents: read
+engine:
+  id: copilot
+  copilot-sdk: true
+tools:
+  bash: false
+  cli-proxy: false
+  edit: false
+  github: false
+  web-fetch:
+---
+
+# SDK web fetch contract fixture
+`
+	compiler := NewCompiler(WithSkipValidation(true))
+	workflowData, err := compiler.ParseWorkflowString(workflowMarkdown, "sdk-web-fetch-contract.md")
+	if err != nil {
+		t.Fatalf("ParseWorkflowString() error = %v", err)
+	}
+
+	var fixture struct {
+		ServerArgs []string             `json:"serverArgs"`
+		ToolConfig copilotSDKToolConfig `json:"toolConfig"`
+	}
+	fixtureJSON, err := os.ReadFile("../../actions/setup/js/testdata/copilot_sdk_web_fetch_contract.json")
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if err := json.Unmarshal(fixtureJSON, &fixture); err != nil {
+		t.Fatalf("Unmarshal() error = %v", err)
+	}
+
+	copilotArgs, toolArgs := NewCopilotEngine().buildCopilotArgs(workflowData)
+	var contractArgs []string
+	for index := 0; index < len(copilotArgs); index++ {
+		switch copilotArgs[index] {
+		case "--disable-builtin-mcps", "--no-ask-user":
+			contractArgs = append(contractArgs, copilotArgs[index])
+		case "--allow-tool":
+			if index+1 < len(copilotArgs) {
+				contractArgs = append(contractArgs, copilotArgs[index], copilotArgs[index+1])
+				index++
+			}
+		}
+	}
+	if !reflect.DeepEqual(contractArgs, fixture.ServerArgs) {
+		t.Errorf("compiler server args = %#v, want fixture %#v", contractArgs, fixture.ServerArgs)
+	}
+	actualConfig := buildCopilotSDKToolConfig(workflowData, toolArgs)
+	if !reflect.DeepEqual(actualConfig, fixture.ToolConfig) {
+		t.Errorf("compiler tool config = %#v, want fixture %#v", actualConfig, fixture.ToolConfig)
 	}
 }

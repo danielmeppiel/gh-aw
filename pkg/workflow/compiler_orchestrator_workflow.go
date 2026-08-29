@@ -157,6 +157,7 @@ func (c *Compiler) validateWorkflowEngineSettings(cleanPath string, workflowData
 		c.validateEngineDriver,
 		c.validateEngineMCPSessionTimeout,
 		c.validateEngineMCPToolTimeout,
+		validateCopilotSDKEngineArgs,
 	}
 	for _, check := range checks {
 		if err := check(workflowData); err != nil {
@@ -407,6 +408,8 @@ func buildMergedEnvSources(mergedEnv map[string]any, topEnv map[string]any, impo
 }
 
 // extractAdditionalConfigurations extracts cache-memory, repo-memory, mcp-scripts, and safe-outputs configurations
+//
+//nolint:largefunc // Existing workflow extraction is intentionally centralized.
 func (c *Compiler) extractAdditionalConfigurations(
 	frontmatter map[string]any,
 	tools map[string]any,
@@ -657,6 +660,8 @@ func ensureOnMap(frontmatter map[string]any) map[string]any {
 }
 
 // processOnSectionAndFilters processes the on section configuration and applies various filters
+//
+//nolint:largefunc // Existing trigger/default orchestration is intentionally centralized.
 func (c *Compiler) processOnSectionAndFilters(
 	frontmatter map[string]any,
 	workflowData *WorkflowData,
@@ -697,6 +702,9 @@ func (c *Compiler) processOnSectionAndFilters(
 	// Apply defaults
 	if err := c.applyDefaults(workflowData, cleanPath); err != nil {
 		return err
+	}
+	if err := validateCopilotSDKResolvedTools(workflowData); err != nil {
+		return fmt.Errorf("%s: %w", cleanPath, err)
 	}
 
 	// Apply pull request draft filter if specified

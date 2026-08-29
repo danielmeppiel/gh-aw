@@ -98,14 +98,6 @@ function normalizedHost(event) {
   return String(event.host ?? event.dest_host ?? event.hostname ?? event.url ?? "").toLowerCase();
 }
 
-function isDeniedEvent(event) {
-  return (
-    String(event.decision ?? "")
-      .toUpperCase()
-      .includes("DENIED") || Number(event.status) === 403
-  );
-}
-
 const realAWFTest = process.env.GH_AW_RUN_REAL_AWF === "1" ? it : it.skip;
 
 describe("Copilot SDK web_fetch inside pinned AWF", () => {
@@ -182,11 +174,17 @@ describe("Copilot SDK web_fetch inside pinned AWF", () => {
       const probeResult = JSON.parse(markerLine.slice(markerLine.indexOf(RESULT_PREFIX) + RESULT_PREFIX.length));
       fs.writeFileSync(path.join(tempDir, "sdk-probe-result.json"), JSON.stringify(probeResult, null, 2));
       expect(probeResult.exitCode).toBe(0);
-      expect(probeResult.modelRequestCount).toBeGreaterThanOrEqual(4);
+      expect(probeResult.modelRequestCount).toBeGreaterThanOrEqual(5);
       expect(probeResult.toolNames).toContain("web_fetch");
-      expect(probeResult.toolNames).not.toEqual(expect.arrayContaining(["bash", "read_bash", "stop_bash", "list_bash", "apply_patch"]));
-      expect(probeResult.toolNames.some(name => name.startsWith("mcp_") || name.includes("mcp-scripts"))).toBe(false);
-      expect(probeResult.toolResults).toHaveLength(3);
+      for (const forbiddenTool of ["bash", "read_bash", "stop_bash", "list_bash", "apply_patch", probeResult.sentinel.toolName]) {
+        expect(probeResult.toolNames).not.toContain(forbiddenTool);
+      }
+      expect(probeResult.toolResults).toHaveLength(4);
+      expect(probeResult.toolResults[0]).toContain('"status":200');
+      expect(probeResult.toolResults[1]).toContain("Failed to execute `web_fetch`");
+      expect(probeResult.toolResults[2]).toContain("Failed to execute `web_fetch`");
+      expect(probeResult.toolResults[3]).not.toContain("SENTINEL_MCP_INVOKED");
+      expect(probeResult.sentinel).toMatchObject({ initialized: true, positiveControlCallCount: 1, restrictedCallCount: 0 });
 
       const auditEvents = readAuditEvents(auditDir, proxyLogsDir);
       const allowedEvents = auditEvents.filter(event => normalizedHost(event).includes("example.com"));
@@ -200,6 +198,8 @@ describe("Copilot SDK web_fetch inside pinned AWF", () => {
             awfBundleSha256: AWF_BUNDLE_SHA256,
             awfImages: AWF_IMAGES,
             catalog: probeResult.toolNames,
+            toolResults: probeResult.toolResults,
+            sentinel: probeResult.sentinel,
             allowedEvents,
             deniedEvents,
             privateEvents,
@@ -209,12 +209,15 @@ describe("Copilot SDK web_fetch inside pinned AWF", () => {
         )
       );
       expect(
-        allowedEvents.some(event => !isDeniedEvent(event)),
+        allowedEvents.some(event => event.decision === "TCP_TUNNEL" && Number(event.status) === 200),
         JSON.stringify({ allowedEvents }, null, 2)
       ).toBe(true);
-      expect(deniedEvents.some(isDeniedEvent), JSON.stringify({ deniedEvents }, null, 2)).toBe(true);
       expect(
-        privateEvents.some(event => !isDeniedEvent(event)),
+        deniedEvents.some(event => event.decision === "TCP_DENIED" && Number(event.status) === 403),
+        JSON.stringify({ deniedEvents }, null, 2)
+      ).toBe(true);
+      expect(
+        privateEvents.some(event => event.decision === "TCP_TUNNEL"),
         JSON.stringify({ privateEvents }, null, 2)
       ).toBe(true);
     },

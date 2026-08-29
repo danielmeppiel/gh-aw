@@ -145,7 +145,7 @@ In standalone mode, the implementation MUST enforce the following contract:
 | `COPILOT_MODEL`               | Yes      | Model to use (e.g. `gpt-4o`, `claude-sonnet-4`)          | MUST be non-empty; implementations MUST fail fast when unset                                                 |
 | `COPILOT_SDK_SEND_TIMEOUT_MS` | No       | Send timeout in milliseconds                              | Input SHOULD be a positive integer; gh-aw typically sets this from workflow `timeout-minutes`; default `600000`; implementations MUST fall back on invalid values |
 | `GH_AW_MAX_TOOL_DENIALS`      | No       | Maximum repeated tool denials before aborting inference | Input SHOULD be a positive integer; default `5`; implementations MUST fall back on invalid values |
-| `GH_AW_COPILOT_SDK_TOOL_CONFIG` | No | Versioned compiler-owned tool catalog and permission contract | When present, MUST be valid JSON with a supported version; malformed, inconsistent, or unsupported values MUST fail closed |
+| `GH_AW_COPILOT_SDK_TOOL_CONFIG` | Yes | Versioned compiler-owned tool catalog and permission contract | MUST be valid JSON with a supported version; missing, malformed, inconsistent, or unsupported values MUST fail closed |
 | `COPILOT_SDK_LOG_LEVEL`       | No       | SDK client log level                                      | gh-aw may set this for driver runtime logging; valid values: `none`, `error`, `warning`, `info`, `debug`, `all`; invalid values MUST fall back to `warning` |
 | `GITHUB_WORKSPACE`            | No       | Working directory hint                                    | SHOULD be used when present                                                                                  |
 
@@ -196,7 +196,40 @@ This counting requirement tightens the specification to match the existing gh-aw
 
 `GH_AW_COPILOT_SDK_TOOL_CONFIG` binds model-visible capabilities, explicit tool disables, and normalized permission rules. A conforming driver MUST use the same parsed contract for session tool filters, custom-tool registration, and permission handling. It MUST reject a contract when visibility and permissions disagree.
 
+Version `1` has this required shape:
+
+```json
+{
+  "version": 1,
+  "capabilities": {
+    "bash": false,
+    "edit": false,
+    "webFetch": true,
+    "webSearch": false,
+    "mcp": false,
+    "cliProxy": false
+  },
+  "permissions": {
+    "allowedTools": ["read", "web_fetch"]
+  },
+  "explicitlyDisabledTools": ["bash", "cli-proxy", "edit"]
+}
+```
+
+All capability fields MUST be booleans. `allowedTools` MUST be a non-empty array of unique, non-empty strings. `explicitlyDisabledTools`, when present, MUST contain unique, non-empty strings. Unknown contract versions MUST be rejected.
+
+| Capability | Required permission relationship | Model-visible SDK sources |
+| --- | --- | --- |
+| `bash` | `true` requires `shell` or at least one `shell(...)`; `false` forbids both | `builtin:bash`, `builtin:read_bash`, `builtin:stop_bash`, `builtin:list_bash` |
+| `edit` | Must equal the presence of `write` | Compiler-approved built-in edit tools |
+| `webFetch` | Must equal the presence of `web_fetch` | `custom:web_fetch` |
+| `webSearch` | No permission entry is currently required | `builtin:web_search` |
+| `mcp` | `false` forbids server or `server(tool)` entries | `mcp:*`, limited to configured servers |
+| `cliProxy` | `true` requires `bash: true` | No separate tool; wrappers execute through allowed shell commands |
+
 The driver MUST retain SDK-isolated session controls and the read-only workspace tools required by the agent runtime. Shell lifecycle tools (`bash`, `read_bash`, `stop_bash`, and `list_bash`) MUST be treated as one capability and MUST all be absent when bash is disabled. Editing tools MUST be absent when edit/write is disabled. MCP and custom tools MUST use source-qualified SDK filters so a same-name tool from another source is not admitted.
+
+For `@github/copilot-sdk` 1.0.11, retained isolated controls are `task_complete`, `exit_plan_mode`, `task`, `read_agent`, `write_agent`, `list_agents`, `send_inbox`, `context_board`, and `skill`. `ask_user` is omitted for non-interactive workflow sessions. The additional read/session tools are `view`, `rg`, `glob`, and `sql`. These controls do not grant shell, edit, MCP, or network access and do not require custom-tool permission entries.
 
 When `webFetch` is enabled, the driver MUST register `web_fetch` deterministically through the SDK session. The implementation MUST:
 
@@ -206,7 +239,7 @@ When `webFetch` is enabled, the driver MUST register `web_fetch` deterministical
 - Leave destination allow/deny decisions to AWF, including loopback, private, and enterprise hostnames.
 - Use an SDK-supported explicit built-in replacement contract or fail on a name collision.
 
-An absent contract MAY retain legacy SDK behavior for workflows compiled before version 1.1.0. A present invalid contract MUST NOT fall back to an unrestricted catalog.
+An absent or invalid contract MUST NOT fall back to an unrestricted SDK catalog.
 
 ### 4.7 TypeScript Example (Non-Normative)
 
@@ -257,10 +290,7 @@ try {
 
 ### 5.1 Permission Configuration
 
-The effective permission configuration supports:
-
-- `allowAllTools` (boolean)
-- `allowedTools` (string array)
+The compiler-owned permission configuration requires `allowedTools` (string array). Legacy callable APIs MAY additionally accept `allowAllTools`, but a version `1` compiler contract MUST NOT use it.
 
 In scoped allowlist mode, `read` is treated as a configured permission and MUST be denied unless explicitly allowed.
 
@@ -270,12 +300,9 @@ The driver MUST always configure an `onPermissionRequest` handler when creating
 an SDK session. The handler MUST consume the effective permission configuration
 input and resolve as follows:
 
-1. If `allowAllTools` is `true`, the driver MUST approve all permission requests.
-2. If effective permission configuration is absent, the driver MUST treat the
-   session as unrestricted and approve all permission requests.
-3. If `allowedTools` is empty after normalization, the driver MUST treat the
-   session as unrestricted and approve all permission requests.
-4. Otherwise, the driver MUST enforce the scoped allow rules below.
+1. If the compiler-owned permission configuration is absent or `allowedTools` is empty after normalization, the driver MUST reject the contract before session creation.
+2. A legacy callable API that explicitly accepts `allowAllTools: true` MAY approve all requests only when no compiler-owned contract is present.
+3. Otherwise, the driver MUST enforce the scoped allow rules below.
 
 ### 5.3 Scoped Allow Rules
 

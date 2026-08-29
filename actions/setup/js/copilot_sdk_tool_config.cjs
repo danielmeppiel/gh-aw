@@ -115,15 +115,16 @@ function validateToolPermissionParity(config) {
 }
 
 /**
- * Parse the compiler-owned GH_AW_COPILOT_SDK_TOOL_CONFIG value. Missing values
- * return null for compatibility with workflows compiled before this contract;
- * malformed or unsupported values fail closed.
+ * Parse the compiler-owned GH_AW_COPILOT_SDK_TOOL_CONFIG value. Missing,
+ * malformed, inconsistent, or unsupported values fail closed.
  *
  * @param {string | undefined} value
- * @returns {CopilotSDKToolConfig | null}
+ * @returns {CopilotSDKToolConfig}
  */
 function parseCopilotSDKToolConfig(value) {
-  if (!value) return null;
+  if (!value) {
+    throw new Error("GH_AW_COPILOT_SDK_TOOL_CONFIG is required");
+  }
   let parsed;
   try {
     parsed = JSON.parse(value);
@@ -143,11 +144,15 @@ function parseCopilotSDKToolConfig(value) {
     throw new Error("GH_AW_COPILOT_SDK_TOOL_CONFIG permissions must be an object");
   }
 
+  const allowedTools = parseStringArray(parsed.permissions.allowedTools, "permissions.allowedTools");
+  if (allowedTools.length === 0) {
+    throw new Error("permissions.allowedTools must not be empty");
+  }
   const config = {
     version: COPILOT_SDK_TOOL_CONFIG_VERSION,
     capabilities: parseCapabilities(parsed.capabilities),
     permissions: {
-      allowedTools: parseStringArray(parsed.permissions.allowedTools, "permissions.allowedTools"),
+      allowedTools,
     },
     explicitlyDisabledTools: parsed.explicitlyDisabledTools === undefined ? [] : parseStringArray(parsed.explicitlyDisabledTools, "explicitlyDisabledTools"),
   };

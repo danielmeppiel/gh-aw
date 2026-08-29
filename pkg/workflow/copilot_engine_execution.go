@@ -199,7 +199,7 @@ func (e *CopilotEngine) GetExecutionSteps(workflowData *WorkflowData, logFile st
 	llmProvider := e.ResolveLLMProvider(workflowData)
 	isBYOKMode := isCopilotBYOKMode(workflowData, sandboxEnabled)
 	modelConfigured := workflowData.Model != ""
-	copilotArgs := e.buildCopilotArgs(workflowData)
+	copilotArgs, copilotToolArgs := e.buildCopilotArgs(workflowData)
 	mkdirCommands := buildCopilotMkdirCommands(copilotArgs)
 	modelEnvVar := getCopilotModelEnvVar(workflowData)
 	timeoutValue := getCopilotTimeoutValue(workflowData)
@@ -208,7 +208,7 @@ func (e *CopilotEngine) GetExecutionSteps(workflowData *WorkflowData, logFile st
 	command, copilotSDKServerArgsJSON := e.buildCopilotCommand(
 		workflowData, copilotArgs, execPrefix, customCommandScriptSetup, logFile, mkdirCommands, isBYOKMode,
 	)
-	copilotSDKToolConfigJSON := buildCopilotSDKToolConfigJSON(workflowData, copilotArgs)
+	copilotSDKToolConfigJSON := buildCopilotSDKToolConfigJSON(workflowData, copilotToolArgs)
 	env := e.buildCopilotStepEnv(
 		workflowData,
 		llmProvider,
@@ -227,7 +227,7 @@ func (e *CopilotEngine) GetExecutionSteps(workflowData *WorkflowData, logFile st
 }
 
 // buildCopilotArgs builds the Copilot CLI argument list based on workflow configuration.
-func (e *CopilotEngine) buildCopilotArgs(workflowData *WorkflowData) []string {
+func (e *CopilotEngine) buildCopilotArgs(workflowData *WorkflowData) ([]string, []string) {
 	sandboxEnabled := isFirewallEnabled(workflowData)
 	isDetectionJob := isDetectionRun(workflowData)
 	copilotArgs := e.buildCopilotBaseArgs(sandboxEnabled)
@@ -261,7 +261,8 @@ func (e *CopilotEngine) buildCopilotArgs(workflowData *WorkflowData) []string {
 		copilotExecLog.Printf("Enabling autopilot mode with max-autopilot-continues=%d", maxCont)
 		copilotArgs = append(copilotArgs, "--autopilot", "--max-autopilot-continues", strconv.Itoa(maxCont))
 	}
-	return e.buildCopilotFeatureArgs(workflowData, copilotArgs)
+	toolArgs := e.computeCopilotToolArguments(workflowData.Tools, workflowData.SafeOutputs, workflowData.MCPScripts, workflowData)
+	return e.buildCopilotFeatureArgs(workflowData, copilotArgs, toolArgs), toolArgs
 }
 
 func copilotNeedsBuiltinMCPs(workflowData *WorkflowData) bool {
@@ -285,9 +286,8 @@ func (e *CopilotEngine) buildCopilotBaseArgs(sandboxEnabled bool) []string {
 	return []string{"--add-dir", "/tmp/", "--add-dir", constants.TmpGhAwDirSlash, "--add-dir", constants.TmpGhAwAgentDir, "--log-level", "all", "--log-dir", logsFolder}
 }
 
-func (e *CopilotEngine) buildCopilotFeatureArgs(workflowData *WorkflowData, copilotArgs []string) []string {
-	// Add tool permission arguments based on configuration
-	toolArgs := e.computeCopilotToolArguments(workflowData.Tools, workflowData.SafeOutputs, workflowData.MCPScripts, workflowData)
+func (e *CopilotEngine) buildCopilotFeatureArgs(workflowData *WorkflowData, copilotArgs, toolArgs []string) []string {
+	// Add tool permission arguments based on configuration.
 	if len(toolArgs) > 0 {
 		copilotExecLog.Printf("Adding %d tool permission arguments", len(toolArgs))
 	}

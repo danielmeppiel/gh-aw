@@ -113,20 +113,11 @@ async function main() {
   }
 
   // --- Read compiler-owned tool and permission configuration ------------
-  // New workflows carry one structured contract for visibility, registration,
-  // and permission enforcement. The sidecar-arg parser remains only as a
-  // compatibility path for workflows compiled before that contract existed.
+  // One structured contract controls visibility, registration, and permission
+  // enforcement. Missing or invalid contracts fail before session creation.
   const toolConfig = parseCopilotSDKToolConfig(process.env.GH_AW_COPILOT_SDK_TOOL_CONFIG);
-  const permissionConfig = toolConfig?.permissions ?? parsePermissionConfigFromServerArgs(process.env.GH_AW_COPILOT_SDK_SERVER_ARGS);
-  if (permissionConfig) {
-    if ("allowAllTools" in permissionConfig && permissionConfig.allowAllTools) {
-      log("permission config: allow-all-tools (sidecar launched with --allow-all-tools)");
-    } else {
-      log(`permission config: ${(permissionConfig.allowedTools ?? []).length} compiler-owned allow-tool entries`);
-    }
-  } else {
-    log("permission config: none (onPermissionRequest will use unrestricted behavior)");
-  }
+  const permissionConfig = toolConfig.permissions;
+  log(`permission config: ${permissionConfig.allowedTools.length} compiler-owned allow-tool entries`);
 
   // --- Run SDK session -------------------------------------------------
 
@@ -139,7 +130,7 @@ async function main() {
     providers,
     models: sdkModels,
     permissionConfig,
-    toolConfig: toolConfig ?? undefined,
+    toolConfig,
   });
 
   process.exit(result.exitCode);

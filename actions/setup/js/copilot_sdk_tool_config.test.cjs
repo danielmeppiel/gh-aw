@@ -57,9 +57,9 @@ const fakeSDKTools = {
 };
 
 describe("parseCopilotSDKToolConfig", () => {
-  it("returns null only when the compiler contract is absent", () => {
-    expect(parseCopilotSDKToolConfig(undefined)).toBeNull();
-    expect(parseCopilotSDKToolConfig("")).toBeNull();
+  it("fails closed when the compiler contract is absent", () => {
+    expect(() => parseCopilotSDKToolConfig(undefined)).toThrow("is required");
+    expect(() => parseCopilotSDKToolConfig("")).toThrow("is required");
   });
 
   it("normalizes a valid compiler contract", () => {
@@ -71,6 +71,7 @@ describe("parseCopilotSDKToolConfig", () => {
     ["unsupported version", JSON.stringify({ ...validToolConfig(), version: 2 }), "unsupported"],
     ["missing capability", JSON.stringify({ ...validToolConfig(), capabilities: { bash: false } }), "capabilities.edit"],
     ["duplicate permission", JSON.stringify(validToolConfig({ permissions: { allowedTools: ["read", "read"] } })), "duplicate"],
+    ["empty permissions", JSON.stringify(validToolConfig({ permissions: { allowedTools: [] } })), "must not be empty"],
   ])("fails closed for %s", (_name, value, message) => {
     expect(() => parseCopilotSDKToolConfig(value)).toThrow(message);
   });
@@ -116,7 +117,9 @@ describe("buildCopilotSDKSessionToolConfig", () => {
       "mcp:*",
       "custom:web_fetch",
     ]);
-    expect(config.availableTools.toArray()).not.toEqual(expect.arrayContaining(["builtin:bash", "builtin:read_bash", "builtin:stop_bash", "builtin:list_bash", "builtin:apply_patch"]));
+    for (const forbiddenTool of ["builtin:bash", "builtin:read_bash", "builtin:stop_bash", "builtin:list_bash", "builtin:apply_patch"]) {
+      expect(config.availableTools.toArray()).not.toContain(forbiddenTool);
+    }
     expect(config.tools).toHaveLength(1);
     expect(config.tools[0]).toMatchObject({
       name: "web_fetch",
@@ -175,7 +178,9 @@ describe("runWithCopilotSDK compiler-owned catalog", () => {
 
     expect(result.exitCode).toBe(0);
     const sessionConfig = createSession.mock.calls[0][0];
-    expect(sessionConfig.availableTools.toArray()).not.toEqual(expect.arrayContaining(["builtin:bash", "builtin:read_bash", "builtin:stop_bash", "builtin:list_bash", "builtin:apply_patch"]));
+    for (const forbiddenTool of ["builtin:bash", "builtin:read_bash", "builtin:stop_bash", "builtin:list_bash", "builtin:apply_patch"]) {
+      expect(sessionConfig.availableTools.toArray()).not.toContain(forbiddenTool);
+    }
     expect(sessionConfig.tools.map(tool => tool.name)).toEqual(["web_fetch"]);
   });
 });

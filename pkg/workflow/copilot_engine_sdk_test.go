@@ -422,6 +422,7 @@ func TestCopilotEngineExecutionStepsWithCopilotSDKWebFetchUsesCustomToolContract
 	}
 	if strings.Contains(stepContent, `"--allow-tool","write"`) ||
 		strings.Contains(stepContent, `"--allow-tool","shell"`) ||
+		strings.Contains(stepContent, `"shell(`) ||
 		strings.Contains(stepContent, `"--allow-all-tools"`) {
 		t.Fatalf("Expected disabled edit/bash tools to stay out of SDK server permissions, got:\n%s", stepContent)
 	}

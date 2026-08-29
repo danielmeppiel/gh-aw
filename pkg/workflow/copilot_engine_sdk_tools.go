@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -45,6 +46,16 @@ func isCopilotToolValueEnabled(tools map[string]any, name string) bool {
 }
 
 func isCopilotEditToolEnabled(tools map[string]any, workflowData *WorkflowData) bool {
+	if workflowData != nil {
+		if _, explicitlyDisabled := workflowData.ExplicitlyDisabledTools["edit"]; explicitlyDisabled {
+			return false
+		}
+	}
+	if !isCopilotToolValueEnabled(tools, "edit") {
+		if _, configured := tools["edit"]; configured {
+			return false
+		}
+	}
 	if workflowData != nil && workflowData.DriveMemoryConfig != nil && len(workflowData.DriveMemoryConfig.Drives) > 0 {
 		return true
 	}
@@ -52,6 +63,30 @@ func isCopilotEditToolEnabled(tools map[string]any, workflowData *WorkflowData) 
 		return workflowData.ParsedTools.Edit != nil
 	}
 	return isCopilotToolValueEnabled(tools, "edit")
+}
+
+func validateCopilotSDKEngineArgs(workflowData *WorkflowData) error {
+	if !isCopilotSDKMode(workflowData) || len(workflowData.EngineConfig.Args) == 0 {
+		return nil
+	}
+	for _, arg := range workflowData.EngineConfig.Args {
+		flag, _, _ := strings.Cut(arg, "=")
+		switch flag {
+		case "--allow-tool", "--allow-all-tools", "--deny-tool", "--available-tools", "--excluded-tools", "--allow-all", "--yolo":
+			return fmt.Errorf("engine.args cannot override Copilot SDK tool permissions with %q; configure workflow tools instead", flag)
+		}
+	}
+	return nil
+}
+
+func validateCopilotSDKResolvedTools(workflowData *WorkflowData) error {
+	if !isCopilotSDKMode(workflowData) || workflowData.ParsedTools == nil || !workflowData.ParsedTools.CLIProxy {
+		return nil
+	}
+	if !isCopilotBashToolEnabled(workflowData) {
+		return errors.New("tools.cli-proxy requires effective bash access in Copilot SDK mode; enable tools.bash or disable tools.cli-proxy")
+	}
+	return nil
 }
 
 func isCopilotBashToolEnabled(workflowData *WorkflowData) bool {
@@ -120,7 +155,7 @@ func extractCopilotAllowedTools(args []string) []string {
 	return result
 }
 
-func buildCopilotSDKToolConfig(workflowData *WorkflowData, copilotArgs []string) copilotSDKToolConfig {
+func buildCopilotSDKToolConfig(workflowData *WorkflowData, toolArgs []string) copilotSDKToolConfig {
 	config := copilotSDKToolConfig{
 		Version: copilotSDKToolConfigVersion,
 		Capabilities: copilotSDKToolCapabilities{
@@ -132,7 +167,7 @@ func buildCopilotSDKToolConfig(workflowData *WorkflowData, copilotArgs []string)
 			CLIProxy:  workflowData.ParsedTools != nil && workflowData.ParsedTools.CLIProxy,
 		},
 		Permissions: copilotSDKPermissionConfig{
-			AllowedTools: extractCopilotAllowedTools(copilotArgs),
+			AllowedTools: extractCopilotAllowedTools(toolArgs),
 		},
 	}
 	for name := range workflowData.ExplicitlyDisabledTools {
@@ -145,11 +180,11 @@ func buildCopilotSDKToolConfig(workflowData *WorkflowData, copilotArgs []string)
 	return config
 }
 
-func buildCopilotSDKToolConfigJSON(workflowData *WorkflowData, copilotArgs []string) string {
+func buildCopilotSDKToolConfigJSON(workflowData *WorkflowData, toolArgs []string) string {
 	if !isCopilotSDKMode(workflowData) {
 		return ""
 	}
-	configJSON, err := json.Marshal(buildCopilotSDKToolConfig(workflowData, copilotArgs))
+	configJSON, err := json.Marshal(buildCopilotSDKToolConfig(workflowData, toolArgs))
 	if err != nil {
 		panic(fmt.Sprintf("BUG: failed to marshal Copilot SDK tool config: %v", err))
 	}

@@ -47,6 +47,16 @@ func TestCopilotEngineComputeToolArguments(t *testing.T) {
 			expected: []string{"--allow-tool", "shell"},
 		},
 		{
+			name: "bash with colon wildcard in SDK mode stays scoped to shell",
+			tools: map[string]any{
+				"bash": []any{":*"},
+			},
+			workflowData: &WorkflowData{
+				EngineConfig: &EngineConfig{CopilotSDK: true},
+			},
+			expected: []string{"--allow-tool", "shell"},
+		},
+		{
 			name: "bash with nil (all commands allowed)",
 			tools: map[string]any{
 				"bash": nil,
@@ -202,6 +212,59 @@ func TestCopilotEngineComputeToolArguments(t *testing.T) {
 			name: "edit explicitly disabled",
 			tools: map[string]any{
 				"edit": false,
+			},
+			expected: []string{},
+		},
+		{
+			name: "empty bash allowlist does not add mounted CLI shell grants",
+			tools: map[string]any{
+				"bash": []any{},
+			},
+			safeOutputs: &SafeOutputsConfig{
+				NoOp: &NoOpConfig{},
+			},
+			workflowData: &WorkflowData{
+				BashDisabled: true,
+				SafeOutputs: &SafeOutputsConfig{
+					NoOp: &NoOpConfig{},
+				},
+				ParsedTools: &Tools{CLIProxy: true},
+			},
+			expected: []string{"--allow-tool", "safeoutputs"},
+		},
+		{
+			name: "SDK custom MCP allowlist stays tool scoped",
+			tools: map[string]any{
+				"custom": map[string]any{
+					"command": "node",
+					"allowed": []any{"lookup"},
+				},
+			},
+			workflowData: &WorkflowData{
+				EngineConfig: &EngineConfig{CopilotSDK: true},
+			},
+			expected: []string{"--allow-tool", "custom(lookup)"},
+		},
+		{
+			name: "CLI custom MCP allowlist keeps legacy server grant",
+			tools: map[string]any{
+				"custom": map[string]any{
+					"command": "node",
+					"allowed": []any{"lookup"},
+				},
+			},
+			expected: []string{"--allow-tool", "custom", "--allow-tool", "custom(lookup)"},
+		},
+		{
+			name: "SDK custom MCP empty allowlist grants nothing",
+			tools: map[string]any{
+				"custom": map[string]any{
+					"command": "node",
+					"allowed": []any{},
+				},
+			},
+			workflowData: &WorkflowData{
+				EngineConfig: &EngineConfig{CopilotSDK: true},
 			},
 			expected: []string{},
 		},

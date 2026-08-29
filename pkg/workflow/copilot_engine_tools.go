@@ -94,7 +94,7 @@ func (e *CopilotEngine) computeCopilotToolArguments(tools map[string]any, safeOu
 		args = append(args, "--allow-tool", "shell")
 	} else if bashConfig, hasBash := tools["bash"]; hasBash && isCopilotToolValueEnabled(tools, "bash") {
 		if bashCommands, ok := bashConfig.([]any); ok {
-			hasRestrictedBashAllowlist = true
+			hasRestrictedBashAllowlist = len(bashCommands) > 0 && (workflowData == nil || !workflowData.BashDisabled)
 			// Add specific shell commands
 			for _, cmd := range bashCommands {
 				if cmdStr, ok := cmd.(string); ok {
@@ -153,9 +153,6 @@ func (e *CopilotEngine) computeCopilotToolArguments(tools map[string]any, safeOu
 	// Note: safe-outputs do not need write permission as they use MCP
 	if isCopilotEditToolEnabled(tools, workflowData) {
 		copilotEngineToolsLog.Print("Edit tool enabled, adding write permission")
-		args = append(args, "--allow-tool", "write")
-	} else if workflowData != nil && workflowData.DriveMemoryConfig != nil && len(workflowData.DriveMemoryConfig.Drives) > 0 {
-		copilotEngineToolsLog.Print("Drive-memory enabled, adding write permission")
 		args = append(args, "--allow-tool", "write")
 	}
 
@@ -238,18 +235,27 @@ func (e *CopilotEngine) computeCopilotToolArguments(tools map[string]any, safeOu
 		if toolConfigMap, ok := toolConfig.(map[string]any); ok {
 			if hasMcp, _ := hasMCPConfig(toolConfigMap); hasMcp {
 				copilotEngineToolsLog.Printf("Adding custom MCP server permission: %s", toolName)
-				// Allow the entire MCP server
-				args = append(args, "--allow-tool", toolName)
-
-				// If it has specific allowed tools, add them individually
+				hasAllowedField := false
+				allowWholeServer := true
 				if allowed, hasAllowed := toolConfigMap["allowed"]; hasAllowed {
+					hasAllowedField = true
+					allowWholeServer = false
 					if allowedList, ok := allowed.([]any); ok {
 						for _, allowedTool := range allowedList {
 							if toolStr, ok := allowedTool.(string); ok {
+								if toolStr == "*" {
+									allowWholeServer = true
+									break
+								}
 								args = append(args, "--allow-tool", fmt.Sprintf("%s(%s)", toolName, toolStr))
 							}
 						}
 					}
+				}
+				// SDK permission checks use individual entries when an MCP allowlist
+				// exists. CLI mode retains the server-wide grant for compatibility.
+				if !isCopilotSDKMode(workflowData) || !hasAllowedField || allowWholeServer {
+					args = append(args, "--allow-tool", toolName)
 				}
 			}
 		}

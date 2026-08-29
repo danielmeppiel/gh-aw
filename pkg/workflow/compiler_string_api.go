@@ -58,7 +58,7 @@ func (c *Compiler) CompileToYAML(workflowData *WorkflowData, markdownPath string
 // ParseWorkflowString parses workflow markdown content from a string rather than a file.
 // This is the primary entry point for Wasm/browser usage where filesystem access is unavailable.
 // The virtualPath is used for error messages and lock file naming (e.g., "workflow.md").
-func (c *Compiler) ParseWorkflowString(content string, virtualPath string) (*WorkflowData, error) {
+func (c *Compiler) ParseWorkflowString(content string, virtualPath string) (*WorkflowData, error) { //nolint:largefunc // String compilation mirrors the file pipeline in one ordered flow.
 	workflowLog.Printf("ParseWorkflowString: parsing %d bytes with virtual path %s", len(content), virtualPath)
 
 	c.configureGHESCompatibility()
@@ -173,6 +173,9 @@ func (c *Compiler) ParseWorkflowString(content string, virtualPath string) (*Wor
 	if err := c.validateEngineMCPToolTimeout(workflowData); err != nil {
 		return nil, fmt.Errorf("%s: %w", cleanPath, err)
 	}
+	if err := validateCopilotSDKEngineArgs(workflowData); err != nil {
+		return nil, fmt.Errorf("%s: %w", cleanPath, err)
+	}
 
 	// Validate GitHub tool configuration
 	if err := validateGitHubToolConfig(workflowData.ParsedTools, workflowData.Name); err != nil {
@@ -232,6 +235,9 @@ func (c *Compiler) ParseWorkflowString(content string, virtualPath string) (*Wor
 	// Apply defaults
 	if err := c.applyDefaults(workflowData, cleanPath); err != nil {
 		return nil, err
+	}
+	if err := validateCopilotSDKResolvedTools(workflowData); err != nil {
+		return nil, fmt.Errorf("%s: %w", cleanPath, err)
 	}
 
 	return workflowData, nil
