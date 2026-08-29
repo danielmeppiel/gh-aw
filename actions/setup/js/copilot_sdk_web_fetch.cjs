@@ -2,6 +2,8 @@
 
 "use strict";
 
+const { fetch: undiciFetch, ProxyAgent } = require("undici");
+
 const DEFAULT_MAX_LENGTH = 5_000;
 const MAX_MAX_LENGTH = 20_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -118,6 +120,43 @@ function simplifyWebContent(content, contentType, raw) {
 }
 
 /**
+ * Use AWF's explicit proxy environment for every destination, including
+ * loopback/private names. Do not honor NO_PROXY here: AWF must observe and
+ * decide each model-requested destination.
+ *
+ * @param {{fetchImpl?: typeof fetch, env?: NodeJS.ProcessEnv}} options
+ */
+function createWebFetchTransport(options) {
+  if (options.fetchImpl) {
+    return { fetch: options.fetchImpl, close: async () => {} };
+  }
+  const env = options.env ?? process.env;
+  /** @type {Map<string, InstanceType<typeof ProxyAgent>>} */
+  const agents = new Map();
+  return {
+    /**
+     * @param {URL} url
+     * @param {{method: "GET", redirect: "manual", signal: AbortSignal}} init
+     */
+    fetch: async (url, init) => {
+      const proxyURL = url.protocol === "https:" ? env.HTTPS_PROXY || env.https_proxy || env.HTTP_PROXY || env.http_proxy : env.HTTP_PROXY || env.http_proxy || env.HTTPS_PROXY || env.https_proxy;
+      if (!proxyURL) {
+        return globalThis.fetch(url, init);
+      }
+      let dispatcher = agents.get(proxyURL);
+      if (!dispatcher) {
+        dispatcher = new ProxyAgent(proxyURL);
+        agents.set(proxyURL, dispatcher);
+      }
+      return undiciFetch(url, { ...init, dispatcher });
+    },
+    close: async () => {
+      await Promise.all([...agents.values()].map(agent => agent.close()));
+    },
+  };
+}
+
+/**
  * @typedef {{
  *   url: string,
  *   raw?: boolean,
@@ -130,6 +169,7 @@ function simplifyWebContent(content, contentType, raw) {
  * @param {CopilotSDKWebFetchInput} input
  * @param {{
  *   fetchImpl?: typeof fetch,
+ *   env?: NodeJS.ProcessEnv,
  *   timeoutMs?: number,
  *   maxRedirects?: number,
  * }} [options]
@@ -139,10 +179,10 @@ async function executeCopilotSDKWebFetch(input, options = {}) {
   if (!input || typeof input !== "object") {
     throw new Error("web_fetch input must be an object");
   }
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchImpl !== "function") {
+  if (options.fetchImpl !== undefined && typeof options.fetchImpl !== "function") {
     throw new Error("web_fetch requires a Fetch API implementation");
   }
+  const transport = createWebFetchTransport(options);
 
   const maxLength = boundedInteger(input.max_length, "max_length", DEFAULT_MAX_LENGTH, 1, MAX_MAX_LENGTH);
   const startIndex = boundedInteger(input.start_index, "start_index", 0, 0, Number.MAX_SAFE_INTEGER);
@@ -156,7 +196,7 @@ async function executeCopilotSDKWebFetch(input, options = {}) {
   let response;
   try {
     for (let redirectCount = 0; ; redirectCount++) {
-      response = await fetchImpl(currentURL, {
+      response = await transport.fetch(currentURL, {
         method: "GET",
         redirect: "manual",
         signal: controller.signal,
@@ -186,6 +226,7 @@ async function executeCopilotSDKWebFetch(input, options = {}) {
     });
   } finally {
     clearTimeout(timeout);
+    await transport.close();
   }
 }
 
@@ -195,7 +236,7 @@ async function executeCopilotSDKWebFetch(input, options = {}) {
  * overridesBuiltInTool; failure or removal of that contract is not caught.
  *
  * @param {typeof import("@github/copilot-sdk").defineTool} defineTool
- * @param {{fetchImpl?: typeof fetch}} [options]
+ * @param {{fetchImpl?: typeof fetch, env?: NodeJS.ProcessEnv, timeoutMs?: number, maxRedirects?: number}} [options]
  * @returns {import("@github/copilot-sdk").Tool<CopilotSDKWebFetchInput>}
  */
 function createCopilotSDKWebFetchTool(defineTool, options = {}) {
@@ -231,6 +272,7 @@ module.exports = {
   parseWebFetchURL,
   readBoundedResponseBody,
   simplifyWebContent,
+  createWebFetchTransport,
   executeCopilotSDKWebFetch,
   createCopilotSDKWebFetchTool,
 };

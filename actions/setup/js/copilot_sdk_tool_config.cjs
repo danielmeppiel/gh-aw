@@ -162,7 +162,7 @@ function parseCopilotSDKToolConfig(value) {
  *   BuiltInTools?: typeof import("@github/copilot-sdk").BuiltInTools,
  *   defineTool?: typeof import("@github/copilot-sdk").defineTool,
  * }} sdk
- * @param {{fetchImpl?: typeof fetch}} [options]
+ * @param {{fetchImpl?: typeof fetch, timeoutMs?: number, maxRedirects?: number}} [options]
  * @returns {Pick<import("@github/copilot-sdk").SessionConfig, "availableTools" | "tools">}
  */
 function buildCopilotSDKSessionToolConfig(config, sdk, options = {}) {

@@ -238,6 +238,64 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: cd actions/setup/js && npm run test:js-integration-artifact
 
+  copilot-sdk-awf-integration:
+    name: Copilot SDK AWF Integration
+    needs: [checkout-cache]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    concurrency:
+      group: ci-${{ github.ref }}-copilot-sdk-awf-integration
+      cancel-in-progress: true
+    steps:
+      - name: Restore checkout
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .
+          key: checkout-cjs-${{ github.head_ref || github.ref_name }}-${{ github.sha }}
+          fail-on-cache-miss: true
+      - name: Set up Node.js
+        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: actions/setup/js/package-lock.json
+      - name: Install npm dependencies
+        run: cd actions/setup/js && npm ci
+      - name: Download and verify AWF v0.28.9
+        env:
+          AWF_BUNDLE_SHA256: 1af1dd44aeb0ac5498f876f8610b251984359c05c563698577197cb0ba32e589
+        run: |
+          curl -fsSL --retry 5 --retry-all-errors \
+            https://github.com/github/gh-aw-firewall/releases/download/v0.28.9/awf-bundle.js \
+            -o "${RUNNER_TEMP}/awf-bundle.js"
+          printf '%s  %s\n' "${AWF_BUNDLE_SHA256}" "${RUNNER_TEMP}/awf-bundle.js" | sha256sum -c -
+      - name: Pull pinned AWF images
+        run: |
+          docker pull ghcr.io/github/gh-aw-firewall/agent:0.28.9@sha256:54b2fb3068efc15a4cc1bd4033f8fa056a9b1779baeba0cb80ae95ea55e7e343
+          docker pull ghcr.io/github/gh-aw-firewall/api-proxy:0.28.9@sha256:a0ffb1dc926c6e5a500b336893e032a8f167d3db43c869be886874ef14280bb8
+          docker pull ghcr.io/github/gh-aw-firewall/squid:0.28.9@sha256:3d5dba0b0a139bbb11b5d5b8b44f277d2b18f69cf43090e3c283d750cf864baa
+          docker tag ghcr.io/github/gh-aw-firewall/agent@sha256:54b2fb3068efc15a4cc1bd4033f8fa056a9b1779baeba0cb80ae95ea55e7e343 ghcr.io/github/gh-aw-firewall/agent:0.28.9
+          docker tag ghcr.io/github/gh-aw-firewall/api-proxy@sha256:a0ffb1dc926c6e5a500b336893e032a8f167d3db43c869be886874ef14280bb8 ghcr.io/github/gh-aw-firewall/api-proxy:0.28.9
+          docker tag ghcr.io/github/gh-aw-firewall/squid@sha256:3d5dba0b0a139bbb11b5d5b8b44f277d2b18f69cf43090e3c283d750cf864baa ghcr.io/github/gh-aw-firewall/squid:0.28.9
+      - name: Run Copilot SDK inside AWF
+        env:
+          GH_AW_RUN_REAL_AWF: 1
+          GH_AW_AWF_BUNDLE: ${{ runner.temp }}/awf-bundle.js
+          GH_AW_AWF_TEST_TEMP_ROOT: ${{ runner.temp }}
+          GH_AW_KEEP_REAL_AWF_ARTIFACTS: 1
+        run: cd actions/setup/js && npm run test:js-integration-awf
+      - name: Upload Copilot SDK AWF evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: copilot-sdk-awf-evidence
+          path: ${{ runner.temp }}/gh-aw-copilot-sdk-awf-*
+          if-no-files-found: error
+          retention-days: 7
+
   cleanup-cache:
     name: Cleanup checkout cache
     needs:
@@ -247,6 +305,7 @@ jobs:
       - impacted-js-tests
       - lint-js
       - artifact-integration
+      - copilot-sdk-awf-integration
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

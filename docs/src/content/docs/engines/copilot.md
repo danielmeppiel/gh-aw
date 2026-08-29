@@ -51,6 +51,8 @@ Analyze the repository and create a concise daily status report covering:
 
 Copilot supports the broadest set of `gh-aw` engine-specific features: native custom-agent selection with `engine.agent`, custom harnesses, `max-continuations`, bare mode, and per-command bash allowlisting. Copilot CLI does not provide native `tools.web-search`; configure a supported MCP search integration when the workflow requires web search. See the [AI engine feature comparison](/gh-aw/reference/engines/#engine-feature-comparison).
 
+In `engine.copilot-sdk` mode, the model-visible catalog follows the compiled `tools` configuration. Setting `tools.bash: false` also removes `bash`, `read_bash`, `stop_bash`, and `list_bash`; setting `tools.edit: false` removes editing tools. Enabling `tools.web-fetch` registers `web_fetch` in the SDK driver process, which runs inside the configured AWF sandbox so network allow and deny rules remain authoritative.
+
 ## GitHub Agentic Workflows vs. Copilot CLI in GitHub Actions
 
 Running coding agent CLIs such as `copilot` directly in GitHub Actions without an adequate security architecture is not recommended. GitHub Agentic Workflows gives an appropriate security architecture and workflow portability across AI engines.

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRequire } from "module";
+import * as http from "http";
+import * as net from "net";
 
 const require = createRequire(import.meta.url);
 const { MAX_RESPONSE_BYTES, parseWebFetchURL, executeCopilotSDKWebFetch, createCopilotSDKWebFetchTool } = require("./copilot_sdk_web_fetch.cjs");
@@ -19,6 +21,49 @@ describe("parseWebFetchURL", () => {
 });
 
 describe("executeCopilotSDKWebFetch", () => {
+  it("uses the configured AWF proxy even when NO_PROXY matches the destination", async () => {
+    const target = http.createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.end("proxied");
+    });
+    await new Promise(resolve => target.listen(0, "127.0.0.1", resolve));
+    const targetPort = target.address().port;
+
+    let proxyConnections = 0;
+    const proxy = http.createServer();
+    proxy.on("connect", (request, clientSocket, head) => {
+      proxyConnections++;
+      const [host, port] = request.url.split(":");
+      const upstream = net.connect(Number(port), host, () => {
+        clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head.length > 0) upstream.write(head);
+        upstream.pipe(clientSocket);
+        clientSocket.pipe(upstream);
+      });
+    });
+    await new Promise(resolve => proxy.listen(0, "127.0.0.1", resolve));
+    const proxyPort = proxy.address().port;
+
+    try {
+      const result = JSON.parse(
+        await executeCopilotSDKWebFetch(
+          { url: `http://127.0.0.1:${targetPort}/` },
+          {
+            env: {
+              HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
+              NO_PROXY: "127.0.0.1",
+            },
+          }
+        )
+      );
+      expect(result.content).toBe("proxied");
+      expect(proxyConnections).toBe(1);
+    } finally {
+      await new Promise(resolve => proxy.close(resolve));
+      await new Promise(resolve => target.close(resolve));
+    }
+  });
+
   it("performs a credential-free bounded GET and paginates simplified HTML", async () => {
     const fetchImpl = vi.fn().mockResolvedValue(
       new Response("<html><script>secret()</script><body><h1>Hello</h1><p>world &amp; team</p></body></html>", {

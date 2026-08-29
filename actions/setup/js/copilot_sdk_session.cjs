@@ -108,6 +108,7 @@ function extractPromptFromArgs(args) {
  *     allowedTools?: string[],
  *   },
  *   toolConfig?: import("./copilot_sdk_tool_config.cjs").CopilotSDKToolConfig,
+ *   webFetchOptions?: {fetchImpl?: typeof fetch, timeoutMs?: number, maxRedirects?: number},
  *   coreLogger?: import("./copilot_sdk_permissions.cjs").CopilotSDKCoreLogger,
  *   sdkModule?: {
  *     CopilotClient: typeof import("@github/copilot-sdk").CopilotClient,
@@ -121,7 +122,23 @@ function extractPromptFromArgs(args) {
  * }} options
  * @returns {Promise<{exitCode: number, output: string, hasOutput: boolean, durationMs: number}>}
  */
-async function runWithCopilotSDK({ sdkUri, prompt, logger, attempt = 0, model, connectionToken, providers, models: providerModels, maxToolDenials, permissionConfig, toolConfig, coreLogger, sdkModule, sessionStateBaseDir }) {
+async function runWithCopilotSDK({
+  sdkUri,
+  prompt,
+  logger,
+  attempt = 0,
+  model,
+  connectionToken,
+  providers,
+  models: providerModels,
+  maxToolDenials,
+  permissionConfig,
+  toolConfig,
+  webFetchOptions,
+  coreLogger,
+  sdkModule,
+  sessionStateBaseDir,
+}) {
   // Lazy-require to avoid loading the SDK when it is not needed.
   // The SDK is large and has side-effects on import (worker threads, etc.).
   const sdk = sdkModule ?? require("@github/copilot-sdk");
@@ -266,7 +283,7 @@ async function runWithCopilotSDK({ sdkUri, prompt, logger, attempt = 0, model, c
       providers,
       models: providerModels,
       onPermissionRequest,
-      ...buildCopilotSDKSessionToolConfig(toolConfig, sdk),
+      ...buildCopilotSDKSessionToolConfig(toolConfig, sdk, webFetchOptions),
     };
     log(`creating session with model="${sessionConfig.model || "(none)"}" providers=${providers?.length ?? 0} models=${providerModels?.length ?? 0}`);
     session = await client.createSession(sessionConfig);

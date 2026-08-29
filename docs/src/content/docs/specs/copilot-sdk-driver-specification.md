@@ -7,7 +7,7 @@ sidebar:
 
 # Copilot SDK Driver Specification
 
-**Version**: 1.0.2  
+**Version**: 1.1.0
 **Status**: Draft Specification  
 **Latest Version**: [copilot-sdk-driver-specification](/gh-aw/specs/copilot-sdk-driver-specification/)  
 **Editor**: GitHub Agentic Workflows Team
@@ -53,6 +53,7 @@ This specification covers:
 
 - Driver configuration inputs and runtime environment variables
 - Permission request evaluation and deny/allow behavior
+- Model-visible tool filtering and compiler-controlled tool registration
 - Required lifecycle and policy-denial logging
 - Required error handling and process exit semantics
 
@@ -144,6 +145,7 @@ In standalone mode, the implementation MUST enforce the following contract:
 | `COPILOT_MODEL`               | Yes      | Model to use (e.g. `gpt-4o`, `claude-sonnet-4`)          | MUST be non-empty; implementations MUST fail fast when unset                                                 |
 | `COPILOT_SDK_SEND_TIMEOUT_MS` | No       | Send timeout in milliseconds                              | Input SHOULD be a positive integer; gh-aw typically sets this from workflow `timeout-minutes`; default `600000`; implementations MUST fall back on invalid values |
 | `GH_AW_MAX_TOOL_DENIALS`      | No       | Maximum repeated tool denials before aborting inference | Input SHOULD be a positive integer; default `5`; implementations MUST fall back on invalid values |
+| `GH_AW_COPILOT_SDK_TOOL_CONFIG` | No | Versioned compiler-owned tool catalog and permission contract | When present, MUST be valid JSON with a supported version; malformed, inconsistent, or unsupported values MUST fail closed |
 | `COPILOT_SDK_LOG_LEVEL`       | No       | SDK client log level                                      | gh-aw may set this for driver runtime logging; valid values: `none`, `error`, `warning`, `info`, `debug`, `all`; invalid values MUST fall back to `warning` |
 | `GITHUB_WORKSPACE`            | No       | Working directory hint                                    | SHOULD be used when present                                                                                  |
 
@@ -190,7 +192,23 @@ value (`5`).
 
 This counting requirement tightens the specification to match the existing gh-aw reference implementation in `actions/setup/js/copilot_sdk_session.cjs` and the current `copilot_sdk_driver.test.cjs` guardrail coverage. It does not change gh-aw runtime behavior, but implementations that previously treated denial counting as optional would need to align with this clarified conformance requirement.
 
-### 4.6 TypeScript Example (Non-Normative)
+### 4.6 Compiler-Owned Tool Contract
+
+`GH_AW_COPILOT_SDK_TOOL_CONFIG` binds model-visible capabilities, explicit tool disables, and normalized permission rules. A conforming driver MUST use the same parsed contract for session tool filters, custom-tool registration, and permission handling. It MUST reject a contract when visibility and permissions disagree.
+
+The driver MUST retain SDK-isolated session controls and the read-only workspace tools required by the agent runtime. Shell lifecycle tools (`bash`, `read_bash`, `stop_bash`, and `list_bash`) MUST be treated as one capability and MUST all be absent when bash is disabled. Editing tools MUST be absent when edit/write is disabled. MCP and custom tools MUST use source-qualified SDK filters so a same-name tool from another source is not admitted.
+
+When `webFetch` is enabled, the driver MUST register `web_fetch` deterministically through the SDK session. The implementation MUST:
+
+- Execute in the SDK driver process inside the configured agent sandbox.
+- Use the AWF HTTP(S) proxy when present and MUST NOT bypass it through `NO_PROXY`.
+- Restrict requests to credential-free HTTP or HTTPS GETs with bounded redirects, response size, duration, and returned content.
+- Leave destination allow/deny decisions to AWF, including loopback, private, and enterprise hostnames.
+- Use an SDK-supported explicit built-in replacement contract or fail on a name collision.
+
+An absent contract MAY retain legacy SDK behavior for workflows compiled before version 1.1.0. A present invalid contract MUST NOT fall back to an unrestricted catalog.
+
+### 4.7 TypeScript Example (Non-Normative)
 
 Prerequisite: install [`@github/copilot-sdk`](https://www.npmjs.com/package/@github/copilot-sdk) in the runtime where this example executes.
 
@@ -425,6 +443,15 @@ Implementations MUST provide automated tests for all Level 1 and Level 2 require
 - **T-CSD-201**: Lifecycle logs include connection, session, prompt, completion, and failure markers.
 - **T-CSD-202**: Permission denial logs include compact request summary.
 
+#### 8.1.4 Tool Catalog and AWF Tests
+
+- **T-CSD-301**: The model-visible catalog contains `web_fetch` when enabled.
+- **T-CSD-302**: The model-visible catalog omits bash lifecycle tools and editing tools when disabled.
+- **T-CSD-303**: Catalog visibility and permission rules are derived from one compiler-owned contract and mismatches fail closed.
+- **T-CSD-304**: `web_fetch` executes in the AWF-protected driver process; an allowed destination is audited as allowed and an omitted destination is audited as denied.
+- **T-CSD-305**: An explicitly allowed private or enterprise destination reaches AWF and is not rejected by driver-side destination policy.
+- **T-CSD-306**: No host-side MCP script or shell wrapper is used to implement `web_fetch`.
+
 ### 8.2 Compliance Checklist
 
 | Requirement                                   | Test ID              | Level | Status      |
@@ -441,6 +468,7 @@ Implementations MUST provide automated tests for all Level 1 and Level 2 require
 | Unknown-kind rejection                        | T-CSD-110            | 2     | Required    |
 | Permission denial diagnostics                 | T-CSD-111, T-CSD-202 | 2     | Required    |
 | Lifecycle logging coverage                    | T-CSD-201            | 3     | Recommended |
+| SDK catalog and AWF path parity                | T-CSD-301..306       | 2     | Required    |
 
 ---
 
@@ -505,6 +533,8 @@ The canonical gh-aw implementation for this specification is centered in:
 
 - `actions/setup/js/copilot_sdk_driver.cjs`
 - `actions/setup/js/copilot_sdk_session.cjs`
+- `actions/setup/js/copilot_sdk_tool_config.cjs`
+- `actions/setup/js/copilot_sdk_web_fetch.cjs`
 - `actions/setup/js/copilot_harness.cjs`
 - `actions/setup/js/copilot_sdk_driver.test.cjs`
 
@@ -513,11 +543,19 @@ This specification MUST be revalidated whenever any of the following occurs:
 1. The standalone environment-variable contract changes.
 2. The permission-request handling or tool-denial guardrail semantics change.
 3. Harness token propagation or secret-isolation behavior changes.
+4. SDK tool filtering, registration, or AWF network transport changes.
 
 ---
 
 <a id="change-log"></a>
 ## Change Log
+
+### Version 1.1.0 (Draft Specification)
+
+- Added the compiler-owned SDK tool contract and fail-closed catalog/permission parity requirements.
+- Required disabled bash lifecycle and editing tools to be absent from the model-visible catalog.
+- Defined in-boundary `web_fetch` registration and AWF proxy/audit requirements.
+- Added real SDK and AWF compliance tests T-CSD-301 through T-CSD-306.
 
 ### Version 1.0.2 (Draft Specification)
 
