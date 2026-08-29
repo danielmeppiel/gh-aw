@@ -37,6 +37,16 @@ func TestCopilotEngineComputeToolArguments(t *testing.T) {
 			expected: []string{"--allow-all-tools"},
 		},
 		{
+			name: "bash with wildcard in SDK mode stays scoped to shell",
+			tools: map[string]any{
+				"bash": []any{"*"},
+			},
+			workflowData: &WorkflowData{
+				EngineConfig: &EngineConfig{CopilotSDK: true},
+			},
+			expected: []string{"--allow-tool", "shell"},
+		},
+		{
 			name: "bash with nil (all commands allowed)",
 			tools: map[string]any{
 				"bash": nil,
@@ -180,6 +190,20 @@ func TestCopilotEngineComputeToolArguments(t *testing.T) {
 				"web-fetch": nil,
 			},
 			expected: []string{"--allow-tool", "web_fetch"},
+		},
+		{
+			name: "web-fetch explicitly disabled",
+			tools: map[string]any{
+				"web-fetch": false,
+			},
+			expected: []string{},
+		},
+		{
+			name: "edit explicitly disabled",
+			tools: map[string]any{
+				"edit": false,
+			},
+			expected: []string{},
 		},
 		{
 			name: "github tool with multiple allowed tools sorted",

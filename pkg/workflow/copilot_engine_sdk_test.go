@@ -371,13 +371,65 @@ func TestCopilotEngineExecutionStepsWithCopilotSDKPermissionConfig(t *testing.T)
 	}
 
 	stepContent := strings.Join([]string(steps[0]), "\n")
-	if strings.Contains(stepContent, `"permissionConfig":{`) {
-		t.Fatalf("Expected SDK driver mode to avoid legacy permissionConfig stdin JSON payload, got:\n%s", stepContent)
+	if !strings.Contains(stepContent, constants.CopilotSDKToolConfigEnvVar+":") {
+		t.Fatalf("Expected SDK driver mode to include the compiler-owned tool config, got:\n%s", stepContent)
 	}
 	if !strings.Contains(stepContent, `"--allow-tool"`) ||
 		!strings.Contains(stepContent, `"shell(git:*)"`) ||
 		!strings.Contains(stepContent, `"write"`) {
 		t.Fatalf("Expected GH_AW_COPILOT_SDK_SERVER_ARGS to include normalized allow-tool entries, got:\n%s", stepContent)
+	}
+}
+
+func TestCopilotEngineExecutionStepsWithCopilotSDKWebFetchUsesCustomToolContract(t *testing.T) {
+	engine := NewCopilotEngine()
+	workflowData := &WorkflowData{
+		Name: "test-workflow",
+		EngineConfig: &EngineConfig{
+			CopilotSDK: true,
+		},
+		Tools: map[string]any{
+			"bash":      false,
+			"cli-proxy": false,
+			"edit":      false,
+			"web-fetch": nil,
+		},
+		ParsedTools: NewTools(map[string]any{
+			"bash":      false,
+			"cli-proxy": false,
+			"edit":      false,
+			"web-fetch": nil,
+		}),
+		BashDisabled: true,
+		ExplicitlyDisabledTools: map[string]struct{}{
+			"bash":      {},
+			"cli-proxy": {},
+			"edit":      {},
+		},
+	}
+
+	steps := engine.GetExecutionSteps(workflowData, "/tmp/gh-aw/test.log")
+	if len(steps) != 1 {
+		t.Fatalf("Expected 1 execution step, got %d", len(steps))
+	}
+
+	stepContent := strings.Join([]string(steps[0]), "\n")
+	if !strings.Contains(stepContent, `"--disable-builtin-mcps"`) {
+		t.Fatalf("Expected SDK web-fetch to keep sidecar built-in MCPs disabled, got:\n%s", stepContent)
+	}
+	if !strings.Contains(stepContent, `"--allow-tool","web_fetch"`) {
+		t.Fatalf("Expected SDK web-fetch permission in sidecar args, got:\n%s", stepContent)
+	}
+	if strings.Contains(stepContent, `"--allow-tool","write"`) ||
+		strings.Contains(stepContent, `"--allow-tool","shell"`) ||
+		strings.Contains(stepContent, `"--allow-all-tools"`) {
+		t.Fatalf("Expected disabled edit/bash tools to stay out of SDK server permissions, got:\n%s", stepContent)
+	}
+	if !strings.Contains(stepContent, `"webFetch":true`) ||
+		!strings.Contains(stepContent, `"bash":false`) ||
+		!strings.Contains(stepContent, `"edit":false`) ||
+		!strings.Contains(stepContent, `"explicitlyDisabledTools":["bash","cli-proxy","edit"]`) {
+		t.Fatalf("Expected SDK tool config to preserve effective and explicit tool state, got:\n%s", stepContent)
 	}
 }
 

@@ -208,6 +208,7 @@ func (e *CopilotEngine) GetExecutionSteps(workflowData *WorkflowData, logFile st
 	command, copilotSDKServerArgsJSON := e.buildCopilotCommand(
 		workflowData, copilotArgs, execPrefix, customCommandScriptSetup, logFile, mkdirCommands, isBYOKMode,
 	)
+	copilotSDKToolConfigJSON := buildCopilotSDKToolConfigJSON(workflowData, copilotArgs)
 	env := e.buildCopilotStepEnv(
 		workflowData,
 		llmProvider,
@@ -219,6 +220,7 @@ func (e *CopilotEngine) GetExecutionSteps(workflowData *WorkflowData, logFile st
 			modelConfigured: modelConfigured,
 		},
 		copilotSDKServerArgsJSON,
+		copilotSDKToolConfigJSON,
 	)
 
 	return []GitHubActionStep{e.buildCopilotExecutionStep(workflowData, command, env, timeoutValue)}
@@ -263,11 +265,10 @@ func (e *CopilotEngine) buildCopilotArgs(workflowData *WorkflowData) []string {
 }
 
 func copilotNeedsBuiltinMCPs(workflowData *WorkflowData) bool {
-	if workflowData == nil || workflowData.Tools == nil {
+	if workflowData == nil || workflowData.Tools == nil || isCopilotSDKMode(workflowData) {
 		return false
 	}
-	_, hasWebFetch := workflowData.Tools["web-fetch"]
-	return hasWebFetch
+	return isCopilotToolValueEnabled(workflowData.Tools, "web-fetch")
 }
 
 func (e *CopilotEngine) buildCopilotBaseArgs(sandboxEnabled bool) []string {
@@ -561,6 +562,7 @@ func (e *CopilotEngine) buildCopilotStepEnv(
 	timeoutValue string,
 	flags copilotStepEnvFlags,
 	copilotSDKServerArgsJSON string,
+	copilotSDKToolConfigJSON string,
 ) map[string]string {
 	useCopilotRequests := hasCopilotRequestsWritePermission(workflowData)
 	env := e.buildCopilotBaseStepEnv(workflowData, llmProvider, timeoutValue, flags.byokMode, useCopilotRequests)
@@ -569,7 +571,7 @@ func (e *CopilotEngine) buildCopilotStepEnv(
 	e.addCopilotModelEnv(env, workflowData, flags.modelConfigured, modelEnvVar)
 	e.addCopilotFinalStepEnv(env, workflowData)
 	e.addCopilotSandboxEnv(env, flags.sandboxEnabled)
-	e.addCopilotSDKStepEnv(env, workflowData, copilotSDKServerArgsJSON)
+	e.addCopilotSDKStepEnv(env, workflowData, copilotSDKServerArgsJSON, copilotSDKToolConfigJSON)
 	return env
 }
 
@@ -698,7 +700,7 @@ func (e *CopilotEngine) addCopilotSandboxEnv(env map[string]string, sandboxEnabl
 	}
 }
 
-func (e *CopilotEngine) addCopilotSDKStepEnv(env map[string]string, workflowData *WorkflowData, copilotSDKServerArgsJSON string) {
+func (e *CopilotEngine) addCopilotSDKStepEnv(env map[string]string, workflowData *WorkflowData, copilotSDKServerArgsJSON, copilotSDKToolConfigJSON string) {
 	// When copilot-sdk: true, provide the SDK URI that the harness uses to start a separate headless server.
 	if workflowData.EngineConfig == nil || !workflowData.EngineConfig.CopilotSDK {
 		return
@@ -707,7 +709,8 @@ func (e *CopilotEngine) addCopilotSDKStepEnv(env map[string]string, workflowData
 	copilotExecLog.Printf("copilot-sdk enabled: set %s=%s", constants.CopilotSDKURIEnvVar, env[constants.CopilotSDKURIEnvVar])
 	env[constants.CopilotSDKDriverEnvVar] = "1"
 	env[constants.CopilotSDKServerArgsEnvVar] = copilotSDKServerArgsJSON
-	copilotExecLog.Printf("copilot-sdk driver mode: set %s and %s", constants.CopilotSDKDriverEnvVar, constants.CopilotSDKServerArgsEnvVar)
+	env[constants.CopilotSDKToolConfigEnvVar] = copilotSDKToolConfigJSON
+	copilotExecLog.Printf("copilot-sdk driver mode: set %s, %s, and %s", constants.CopilotSDKDriverEnvVar, constants.CopilotSDKServerArgsEnvVar, constants.CopilotSDKToolConfigEnvVar)
 	if currentPythonPath, exists := env["PYTHONPATH"]; copilotSDKRuntimeID(workflowData) == "python" && (!exists || currentPythonPath == "") {
 		env["PYTHONPATH"] = copilotSDKPythonPathExpression
 	}

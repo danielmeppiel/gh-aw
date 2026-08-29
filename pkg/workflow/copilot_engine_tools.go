@@ -57,7 +57,7 @@ func sanitizeCopilotShellCommand(cmdStr string) (string, bool) {
 // computeCopilotToolArguments computes the --allow-tool arguments for Copilot CLI based on tool configurations.
 // It handles bash/shell tools, edit tools, safe outputs, mcp-scripts, and MCP server tools.
 // Returns a sorted list of arguments ready to be passed to the Copilot CLI.
-func (e *CopilotEngine) computeCopilotToolArguments(tools map[string]any, safeOutputs *SafeOutputsConfig, mcpScripts *MCPScriptsConfig, workflowData *WorkflowData) []string {
+func (e *CopilotEngine) computeCopilotToolArguments(tools map[string]any, safeOutputs *SafeOutputsConfig, mcpScripts *MCPScriptsConfig, workflowData *WorkflowData) []string { //nolint:largefunc // Existing engine permission mapping is intentionally centralized.
 	copilotEngineToolsLog.Printf("Computing tool arguments: tools=%d", len(tools))
 	if tools == nil {
 		tools = make(map[string]any)
@@ -67,14 +67,16 @@ func (e *CopilotEngine) computeCopilotToolArguments(tools map[string]any, safeOu
 	hasRestrictedBashAllowlist := false
 	hasUnrestrictedBash := false
 
-	// Check if bash has wildcard - if so, use --allow-all-tools instead
+	// Check if bash has wildcard - if so, use --allow-all-tools in CLI mode.
+	// SDK mode must keep shell permission scoped because its explicit session
+	// catalog can contain non-shell tools that wildcard bash must not authorize.
 	if bashConfig, hasBash := tools["bash"]; hasBash {
 		if bashCommands, ok := bashConfig.([]any); ok {
 			// Check for :* or * wildcard - if present, allow all tools
 			for _, cmd := range bashCommands {
 				if cmdStr, ok := cmd.(string); ok {
 					if cmdStr == ":*" || cmdStr == "*" {
-						if copilotNeedsBuiltinMCPs(workflowData) {
+						if copilotNeedsBuiltinMCPs(workflowData) || isCopilotSDKMode(workflowData) {
 							hasUnrestrictedBash = true
 							break
 						}
@@ -90,7 +92,7 @@ func (e *CopilotEngine) computeCopilotToolArguments(tools map[string]any, safeOu
 	// Handle bash/shell tools (when no wildcard)
 	if hasUnrestrictedBash {
 		args = append(args, "--allow-tool", "shell")
-	} else if bashConfig, hasBash := tools["bash"]; hasBash {
+	} else if bashConfig, hasBash := tools["bash"]; hasBash && isCopilotToolValueEnabled(tools, "bash") {
 		if bashCommands, ok := bashConfig.([]any); ok {
 			hasRestrictedBashAllowlist = true
 			// Add specific shell commands
@@ -149,7 +151,7 @@ func (e *CopilotEngine) computeCopilotToolArguments(tools map[string]any, safeOu
 
 	// Handle edit tools requirement for file write access
 	// Note: safe-outputs do not need write permission as they use MCP
-	if _, hasEdit := tools["edit"]; hasEdit {
+	if isCopilotEditToolEnabled(tools, workflowData) {
 		copilotEngineToolsLog.Print("Edit tool enabled, adding write permission")
 		args = append(args, "--allow-tool", "write")
 	} else if workflowData != nil && workflowData.DriveMemoryConfig != nil && len(workflowData.DriveMemoryConfig.Drives) > 0 {
@@ -170,7 +172,7 @@ func (e *CopilotEngine) computeCopilotToolArguments(tools map[string]any, safeOu
 	}
 
 	// Handle web-fetch builtin tool (Copilot CLI uses web_fetch with underscore)
-	if _, hasWebFetch := tools["web-fetch"]; hasWebFetch {
+	if isCopilotToolValueEnabled(tools, "web-fetch") {
 		copilotEngineToolsLog.Print("Web-fetch tool enabled, adding web_fetch permission")
 		// web-fetch -> web_fetch
 		args = append(args, "--allow-tool", "web_fetch")
