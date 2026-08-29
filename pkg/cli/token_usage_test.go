@@ -88,6 +88,28 @@ func TestParseTokenUsageFile(t *testing.T) {
 		assert.Empty(t, summary.Warnings)
 	})
 
+	t.Run("retains legacy repricing when AWF-reported fields are absent", func(t *testing.T) {
+		fixture, err := os.ReadFile(filepath.Join("..", "..", "actions", "setup", "js", "fixtures", "awf-v0.28.7-aic-token-usage.jsonl"))
+		require.NoError(t, err)
+		legacyLines := make([]string, 0, 5)
+		for _, line := range strings.Split(strings.TrimSpace(string(fixture)), "\n") {
+			var record map[string]any
+			require.NoError(t, json.Unmarshal([]byte(line), &record))
+			delete(record, "ai_credits_this_response")
+			delete(record, "ai_credits_total")
+			encoded, marshalErr := json.Marshal(record)
+			require.NoError(t, marshalErr)
+			legacyLines = append(legacyLines, string(encoded))
+		}
+		filePath := filepath.Join(testutil.TempDir(t, "token-usage-legacy-aic"), "token-usage.jsonl")
+		require.NoError(t, os.WriteFile(filePath, []byte(strings.Join(legacyLines, "\n")+"\n"), 0o644))
+
+		summary, err := parseTokenUsageFile(filePath)
+		require.NoError(t, err)
+		require.NotNil(t, summary)
+		assert.InDelta(t, 0.44538, summary.TotalAIC, 1e-9)
+	})
+
 	t.Run("falls back and warns for malformed AWF-reported credits", func(t *testing.T) {
 		tmpDir := testutil.TempDir(t, "token-usage-malformed-aic")
 		filePath := filepath.Join(tmpDir, "token-usage.jsonl")
